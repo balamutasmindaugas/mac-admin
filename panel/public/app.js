@@ -72,6 +72,7 @@ function renderPlate() {
   document.title = `${app.zone} · mac-admin`;
   document.querySelectorAll(".zone-wildcard").forEach((_n) => (_n.textContent = `*.${app.zone}`));
   document.querySelectorAll(".zone-suffix").forEach((_n) => (_n.textContent = `.${app.zone}`));
+  $("#connect-script").textContent = `./connect.sh ${app.zone} ${app.hostIp}`;
   $("#connect-resolver").textContent = [
     "sudo mkdir -p /etc/resolver",
     `printf "nameserver ${app.hostIp}\\nport 5300\\n" | sudo tee /etc/resolver/${app.zone}`,

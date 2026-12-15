@@ -1,6 +1,6 @@
 # mac-admin
 
-Local services on `*.<ZONE>` (default `mini.test`) with HTTPS, routed by Caddy and managed from a web panel.
+Local services on `*.<ZONE>` (this setup: `mac.mini` on the Mac mini, `mac.air` on the MacBook Air) with HTTPS, routed by Caddy and managed from a web panel.
 
 ```
 browser ─ DNS *.mini.test ─► dnsmasq :5300 ─► HOST_IP
@@ -21,7 +21,8 @@ Services are commands run on the Mac by launchd (`bash -c "<command>"`, your she
 | `dnsmasq/` | Answers `*.ZONE → HOST_IP`, refuses everything else |
 | `agent/` | Host agent (Bun) managing launchd services; `agent/install.sh` installs it as a LaunchAgent |
 | `setup.sh` | Creates `.env` on first run, installs the agent, `docker compose up -d --build` |
-| `trust.sh` | Once per Mac, sudo: `/etc/resolver/ZONE` + trust Caddy root CA |
+| `trust.sh` | Once per Mac, sudo: `/etc/resolver/ZONE` + trust Caddy root CA; removes resolvers of old local zones |
+| `connect.sh` | `./connect.sh <zone> <ip>`: use the other Mac's zone (resolver + trust its CA) |
 
 ## Setup
 
@@ -29,20 +30,30 @@ Services are commands run on the Mac by launchd (`bash -c "<command>"`, your she
 brew install colima oven-sh/bun/bun
 colima start --vm-type vz --vz-rosetta --port-forwarder grpc   # first run writes ~/.colima/default/colima.yaml
 colima stop && brew services start colima                     # auto-start at login
-./setup.sh            # optional arg: zone
+./setup.sh mac.air    # zone arg sets/changes ZONE; HOST_IP is re-detected every run
 ./trust.sh            # run in a real terminal, asks for sudo password
 ```
 
-Panel: `https://admin.mini.test`, user/password in `.env`.
+Panel: `https://admin.<ZONE>`, user/password in `.env`.
 
-Other Mac: the panel's "Connect another Mac" box has the commands.
+## Two Macs
+
+Each Mac runs its own stack and zone, and points the other zone at the other Mac:
+
+```bash
+# on the Mac mini                      # on the MacBook Air
+./setup.sh mac.mini && ./trust.sh      ./setup.sh mac.air && ./trust.sh
+./connect.sh mac.air <air-ip>          ./connect.sh mac.mini 192.168.1.92
+```
+
+Names only resolve on the LAN while both Macs are awake. `.mini` is a real TLD; the resolver files keep `mac.mini` local to these Macs. If the Air's IP changes, re-run `./setup.sh` on the Air and `./connect.sh mac.air <new-ip>` on the mini (reserve the IP in the router to avoid this).
 
 ## Gotchas
 
 - Colima must use `portForwarder: grpc`; the default ssh forwarder is TCP-only and DNS needs UDP.
 - Port 53 inside the Colima VM is taken by Colima's own dnsmasq, hence DNS on **5300** (`port 5300` line in `/etc/resolver/*`).
 - Caddy sees the VM gateway, not real client IPs, so IP allowlists do not work. Routes default to basic auth.
-- `HOST_IP` is baked into `.env`. Reserve the Mac's IP in the router DHCP; if it changes, edit `.env` and `docker compose up -d`.
+- `HOST_IP` is the IP dnsmasq answers with. `./setup.sh` re-detects it; reserve IPs in the router DHCP so the other Mac's resolver stays valid.
 - Caddy admin API (`:2019`) is reachable by any container on the `mac-admin` network. Only attach trusted containers.
 - The panel can run any command as your user. The admin password is effectively shell access; keep it in `.env` only.
 - Services get the PATH captured by `agent/install.sh`. After installing new tools (new node/python version), re-run it.
