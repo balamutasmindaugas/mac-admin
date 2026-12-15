@@ -82,10 +82,14 @@
         <input type="text" name="cwd" required placeholder="~/Documents/git/project" autocomplete="off" spellcheck="false">
       </label>
       <label class="wide">Command
-        <input type="text" name="command" required placeholder="python3 server.py --port 3000" autocomplete="off" spellcheck="false" class="mono">
+        <input type="text" name="command" required placeholder="python3 server.py --port $PORT" autocomplete="off" spellcheck="false" class="mono">
       </label>
+      <label>Port <small>sets $PORT, leave empty for scripts</small>
+        <input type="text" name="port" inputmode="numeric" placeholder="9101" autocomplete="off" spellcheck="false" class="mono">
+      </label>
+      <p class="port-status" id="port-status" aria-live="polite"></p>
       <label class="wide">Environment variables, one KEY=VALUE per line
-        <textarea name="env" rows="3" class="mono" placeholder="PORT=3000" spellcheck="false"></textarea>
+        <textarea name="env" rows="3" class="mono" placeholder="DEBUG=1" spellcheck="false"></textarea>
       </label>
     </div>
     <fieldset class="switches">

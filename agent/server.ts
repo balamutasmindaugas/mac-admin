@@ -12,6 +12,7 @@ const LOG_TAIL_BYTES = 64 * 1024;
 const NAME_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const RESERVED = new Set(["agent"]);
+const SUGGEST_PORT_START = 9100;
 
 async function readEnvFile(): Promise<Record<string, string>> {
   const text = await Bun.file(`${REPO_DIR}/.env`).text();
@@ -80,7 +81,7 @@ async function validate(_input: unknown): Promise<Service> {
     if (typeof value !== "string") throw new HttpError(400, `env ${key} must be a string`);
   }
 
-  return {
+  const service: Service = {
     name,
     command,
     cwd,
@@ -88,10 +89,34 @@ async function validate(_input: unknown): Promise<Service> {
     keepAlive: body.keepAlive !== false,
     autostart: body.autostart !== false,
   };
+  const port = servicePort(service);
+  if (service.env.PORT !== undefined && port === null) throw new HttpError(400, "PORT must be a number 1-65535");
+  const clash = port && services.find((_s) => _s.name !== name && servicePort(_s) === port);
+  if (clash) throw new HttpError(409, `Port ${port} is already set on '${clash.name}'`);
+  return service;
+}
+
+function servicePort(_service: Service): number | null {
+  const port = Number(_service.env.PORT);
+  return Number.isInteger(port) && port > 0 && port < 65536 ? port : null;
+}
+
+async function serviceStatuses() {
+  return Promise.all(services.map(async (_s) => ({ service: _s, status: await launchd.status(_s.name) })));
 }
 
 async function withStatus(_service: Service) {
   return { ..._service, status: await launchd.status(_service.name) };
+}
+
+async function listServices() {
+  const rows = await serviceStatuses();
+  const owners = rows.some((_r) => servicePort(_r.service)) ? await portOwners(rows) : new Map<number, PortOwner>();
+  return rows.map(({ service, status }) => {
+    const port = servicePort(service);
+    const owner = port ? owners.get(port) : undefined;
+    return { ...service, status, port, portBusy: owner && owner.service !== service.name ? owner.label : null };
+  });
 }
 
 async function readLog(_name: string, _offset: number | null) {
@@ -182,6 +207,58 @@ async function hostSuggestions(_known: Set<string>): Promise<Suggestion[]> {
     .filter((_s) => !_known.has(_s.upstream));
 }
 
+interface PortOwner {
+  label: string;
+  service?: string;
+}
+
+// Services run as process-group leaders, so a port opened by any child maps back to its service by PGID.
+async function portOwners(_rows: Awaited<ReturnType<typeof serviceStatuses>>): Promise<Map<number, PortOwner>> {
+  const groups = new Map(_rows.filter((_r) => _r.status.pid).map((_r) => [_r.status.pid!, _r.service.name]));
+  const out = await run(["lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fpgcn"]);
+  const owners = new Map<number, PortOwner>();
+  let pid = 0;
+  let pgid = 0;
+  let command = "";
+
+  for (const line of out.split("\n")) {
+    const value = line.slice(1);
+    if (line[0] === "p") pid = Number(value);
+    else if (line[0] === "g") pgid = Number(value);
+    else if (line[0] === "c") command = value.replace(/\\x20/g, " ");
+    else if (line[0] === "n") {
+      const port = Number(value.match(/:(\d+)$/)?.[1]);
+      if (!port || owners.has(port)) continue;
+      const service = groups.get(pgid);
+      if (service) owners.set(port, { label: `service ${service}`, service });
+      else owners.set(port, { label: pid === process.pid ? "mac-admin agent" : command });
+    }
+  }
+  return owners;
+}
+
+async function portReport(_port: number | null, _service: string) {
+  const rows = await serviceStatuses();
+  const [owners, containers] = await Promise.all([portOwners(rows), containerSuggestions()]);
+  for (const c of containers) {
+    if (c.kind === "published") owners.set(Number(c.upstream.split(":").pop()), { label: `container ${c.source}` });
+  }
+  for (const { service } of rows) {
+    const port = servicePort(service);
+    if (port && !owners.has(port)) owners.set(port, { label: `service ${service.name} (stopped)`, service: service.name });
+  }
+
+  const takenBy = (_p: number) => {
+    const owner = owners.get(_p);
+    return owner && owner.service !== _service ? owner.label : null;
+  };
+  const usedBy = _port ? takenBy(_port) : null;
+  let suggestion = _port && usedBy && _port >= SUGGEST_PORT_START ? _port + 1 : SUGGEST_PORT_START;
+  while (suggestion < 65536 && takenBy(suggestion)) suggestion++;
+
+  return { port: _port, usedBy, own: Boolean(_port && owners.get(_port)?.service === _service), suggestion };
+}
+
 function json(_data: unknown, _status = 200): Response {
   return Response.json(_data, { status: _status });
 }
@@ -204,10 +281,17 @@ async function handle(_req: Request): Promise<Response> {
     return json([...containers, ...mac, ...(await hostSuggestions(known))]);
   }
 
+  if (parts[0] === "ports" && parts.length === 1 && method === "GET") {
+    const raw = url.searchParams.get("port");
+    const port = raw ? Number(raw) : null;
+    if (port !== null && !(Number.isInteger(port) && port > 0 && port < 65536)) throw new HttpError(400, "Port must be a number 1-65535");
+    return json(await portReport(port, url.searchParams.get("service") ?? ""));
+  }
+
   if (parts[0] !== "services") throw new HttpError(404, "Not found");
 
   if (parts.length === 1) {
-    if (method === "GET") return json(await Promise.all(services.map(withStatus)));
+    if (method === "GET") return json(await listServices());
     if (method === "POST") {
       const service = await validate(await _req.json());
       return serialized(async () => {

@@ -134,7 +134,7 @@ async function handleApi(_req: Request, _url: URL): Promise<Response> {
 
   const parts = _url.pathname.split("/").filter(Boolean);
 
-  if (parts[1] === "services" || parts[1] === "suggestions") return proxyToAgent(_req, _url);
+  if (["services", "suggestions", "ports"].includes(parts[1])) return proxyToAgent(_req, _url);
 
   if (parts[1] === "routes" && parts.length === 2) {
     if (_req.method === "GET") return json({ zone: ZONE, hostIp: HOST_IP, routes });

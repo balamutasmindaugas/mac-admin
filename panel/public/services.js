@@ -1,8 +1,9 @@
-const svc = { list: [], editing: null, log: { name: null, offset: null, timer: null } };
+const svc = { list: [], editing: null, portCheck: { timer: null, seq: 0 }, log: { name: null, offset: null, timer: null } };
 const serviceDialog = $("#service-dialog");
 const serviceForm = $("#service-form");
 const logDialog = $("#log-dialog");
 const LOG_MAX_CHARS = 200_000;
+const PORT_RE = /^\d{1,5}$/;
 
 const svcPath = (_name, _suffix = "") => `services/${encodeURIComponent(_name)}${_suffix}`;
 
@@ -30,8 +31,9 @@ function renderServices() {
 
     body.append(el("tr", {},
       el("td", {}, el("span", { className: `led ${led}` })),
-      el("td", { className: "name" }, el("strong", { textContent: service.name + kind }), el("small", { textContent: service.cwd.replace(/^\/Users\/[^/]+/, "~") })),
-      el("td", { className: "state" }, text, detail ? el("small", { textContent: detail }) : null),
+      el("td", { className: "name" }, el("strong", { textContent: service.name + kind }), el("small", { textContent: service.cwd.replace(/^\/Users\/[^/]+/, "~") + (service.port ? ` · :${service.port}` : "") })),
+      el("td", { className: "state" }, text, detail ? el("small", { textContent: detail }) : null,
+        service.portBusy ? el("small", { className: "port-busy", textContent: `port ${service.port} used by ${service.portBusy}` }) : null),
       el("td", { className: "mono cmd hide-sm", textContent: service.command, title: service.command }),
       el("td", { className: "actions" },
         running ? actionButton("Restart", () => serviceAction(service, "restart")) : actionButton(service.keepAlive ? "Start" : "Run", () => serviceAction(service, "start")),
@@ -84,8 +86,9 @@ function routeFor(_service) {
 async function addRouteForService(_service) {
   await openRouteDialog(null, _service.name);
   const upstream = routeForm.elements["upstream"];
-  const port = routes.suggestions.find((_s) => _s.kind === "service" && _s.source === _service.name);
-  if (port && !upstream.value) upstream.value = port.upstream;
+  const listening = routes.suggestions.find((_s) => _s.kind === "service" && _s.source === _service.name)?.upstream;
+  const port = listening ?? (_service.port ? `host.docker.internal:${_service.port}` : null);
+  if (port && !upstream.value) upstream.value = port;
   else if (!upstream.value) upstream.focus();
 }
 
@@ -116,7 +119,9 @@ function openServiceDialog(_service) {
     fields["name"].value = _service.name;
     fields["command"].value = _service.command;
     fields["cwd"].value = _service.cwd;
-    fields["env"].value = Object.entries(_service.env).map(([_k, _v]) => `${_k}=${_v}`).join("\n");
+    const { PORT, ...env } = _service.env;
+    fields["port"].value = PORT ?? "";
+    fields["env"].value = Object.entries(env).map(([_k, _v]) => `${_k}=${_v}`).join("\n");
     fields["keepAlive"].checked = _service.keepAlive;
     fields["autostart"].checked = _service.autostart;
   }
@@ -124,18 +129,57 @@ function openServiceDialog(_service) {
   $("#service-submit").textContent = _service ? "Save service" : "Add service";
   serviceDialog.showModal();
   fields[_service ? "command" : "name"].focus();
+  checkPort();
 }
+
+function setPortStatus(_tone, _text, _suggestion) {
+  const box = $("#port-status");
+  box.className = `port-status ${_tone}`;
+  box.replaceChildren(_text, _suggestion
+    ? el("button", { type: "button", className: "act", textContent: `Use ${_suggestion}`, onclick: () => usePort(_suggestion) })
+    : null);
+}
+
+function usePort(_port) {
+  serviceForm.elements["port"].value = _port;
+  checkPort();
+}
+
+async function checkPort() {
+  const value = serviceForm.elements["port"].value.trim();
+  const seq = ++svc.portCheck.seq;
+  if (value && (!PORT_RE.test(value) || +value < 1 || +value > 65535)) return setPortStatus("bad", "Port must be 1-65535.");
+
+  const query = new URLSearchParams({ service: svc.editing ?? "" });
+  if (value) query.set("port", value);
+  try {
+    const report = await api("GET", `ports?${query}`);
+    if (seq !== svc.portCheck.seq) return;
+    if (!value) setPortStatus("", `Next free from 9100: ${report.suggestion}`, report.suggestion);
+    else if (report.usedBy) setPortStatus("bad", `In use by ${report.usedBy}.`, report.suggestion);
+    else setPortStatus("ok", report.own ? "In use by this service." : "Free.");
+  } catch (e) {
+    if (seq === svc.portCheck.seq) setPortStatus("bad", e.message);
+  }
+}
+
+serviceForm.elements["port"].addEventListener("input", () => {
+  clearTimeout(svc.portCheck.timer);
+  svc.portCheck.timer = setTimeout(checkPort, 250);
+});
 
 serviceForm.addEventListener("submit", async (_e) => {
   _e.preventDefault();
   const data = new FormData(serviceForm);
+  const port = String(data.get("port")).trim();
   let body;
   try {
+    if (port && !PORT_RE.test(port)) throw new Error("Port must be 1-65535.");
     body = {
       name: svc.editing ?? data.get("name"),
       command: data.get("command"),
       cwd: data.get("cwd"),
-      env: parseEnv(data.get("env")),
+      env: { ...parseEnv(data.get("env")), ...(port ? { PORT: port } : {}) },
       keepAlive: data.get("keepAlive") === "on",
       autostart: data.get("autostart") === "on",
     };

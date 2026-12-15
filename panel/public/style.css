@@ -241,6 +241,9 @@ input:disabled { opacity: 0.6; }
 textarea { resize: vertical; }
 .suffix { display: flex; align-items: center; gap: 6px; }
 .suffix .mono { white-space: nowrap; }
+.port-status { align-self: end; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 37px; margin: 0; font-size: 13px; color: var(--slate); }
+.port-status.ok { color: var(--led-green); }
+.port-status.bad, td small.port-busy { color: var(--led-red); }
 
 .switches { border: 0; padding: 0; margin: 18px 0 0; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 label.check { flex-direction: row; align-items: flex-start; gap: 9px; color: var(--graphite); font-size: 14px; }
