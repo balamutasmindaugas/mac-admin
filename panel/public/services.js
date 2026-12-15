@@ -1,0 +1,202 @@
+const svc = { list: [], editing: null, log: { name: null, offset: null, timer: null } };
+const serviceDialog = $("#service-dialog");
+const serviceForm = $("#service-form");
+const logDialog = $("#log-dialog");
+const LOG_MAX_CHARS = 200_000;
+
+const svcPath = (_name, _suffix = "") => `services/${encodeURIComponent(_name)}${_suffix}`;
+
+function describe(_status) {
+  if (_status.state === "running") return { text: "Running", detail: `pid ${_status.pid}`, led: "up", failing: false };
+  if (!_status.loaded) return { text: "Stopped", led: "", failing: false };
+  const code = _status.lastExitCode ?? "";
+  if (code === "0") return { text: "Finished", led: "idle", failing: false };
+  if (code === "(never exited)") return { text: "Starting", led: "idle", failing: false };
+  return { text: `Exited with ${code}`, led: "down", failing: true };
+}
+
+function renderServices() {
+  const body = $("#services");
+  body.replaceChildren();
+  const described = svc.list.map((_s) => describe(_s.status));
+  setCount("#count-running", svc.list.filter((_s) => _s.status.state === "running").length);
+  setCount("#count-failing", described.filter((_d) => _d.failing).length);
+  setCount("#tab-count-services", svc.list.length);
+
+  svc.list.forEach((service, _i) => {
+    const { text, detail, led } = described[_i];
+    const running = service.status.state === "running";
+    const kind = service.keepAlive ? "" : " (one-shot)";
+
+    body.append(el("tr", {},
+      el("td", {}, el("span", { className: `led ${led}` })),
+      el("td", { className: "name" }, el("strong", { textContent: service.name + kind }), el("small", { textContent: service.cwd.replace(/^\/Users\/[^/]+/, "~") })),
+      el("td", { className: "state" }, text, detail ? el("small", { textContent: detail }) : null),
+      el("td", { className: "mono cmd hide-sm", textContent: service.command, title: service.command }),
+      el("td", { className: "actions" },
+        running ? actionButton("Restart", () => serviceAction(service, "restart")) : actionButton(service.keepAlive ? "Start" : "Run", () => serviceAction(service, "start")),
+        service.status.loaded ? actionButton("Stop", () => serviceAction(service, "stop")) : null,
+        actionButton("Logs", () => openLog(service.name)),
+        actionButton("Edit", () => openServiceDialog(service)),
+        actionButton("Delete", () => deleteService(service), true),
+      ),
+    ));
+  });
+
+  if (!svc.list.length) {
+    body.append(emptyRow(5, "No services yet. Add a script or server to run it on this Mac.",
+      el("button", { textContent: "Add service", onclick: () => openServiceDialog() })));
+  }
+}
+
+async function refreshServices() {
+  try {
+    svc.list = await api("GET", "services");
+    renderServices();
+  } catch (e) {
+    $("#services").replaceChildren(emptyRow(5, e.message));
+  }
+}
+
+async function runService(_task) {
+  showError();
+  try {
+    await _task();
+    await refreshServices();
+    return true;
+  } catch (e) {
+    showError(e.message);
+    return false;
+  }
+}
+
+function serviceAction(_service, _verb) {
+  runService(() => api("POST", svcPath(_service.name, `/${_verb}`)));
+  if (_verb !== "stop") openLog(_service.name);
+}
+
+function deleteService(_service) {
+  if (!confirm(`Delete ${_service.name}? It will be stopped first.`)) return;
+  if (svc.log.name === _service.name) logDialog.close();
+  runService(() => api("DELETE", svcPath(_service.name)));
+}
+
+function parseEnv(_text) {
+  const env = {};
+  for (const line of _text.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const eq = trimmed.indexOf("=");
+    if (eq < 1) throw new Error(`Environment line needs KEY=VALUE: ${trimmed}`);
+    env[trimmed.slice(0, eq).trim()] = trimmed.slice(eq + 1);
+  }
+  return env;
+}
+
+function openServiceDialog(_service) {
+  const fields = serviceForm.elements;
+  serviceForm.reset();
+  svc.editing = _service?.name ?? null;
+  fields["name"].disabled = Boolean(_service);
+  if (_service) {
+    fields["name"].value = _service.name;
+    fields["command"].value = _service.command;
+    fields["cwd"].value = _service.cwd;
+    fields["env"].value = Object.entries(_service.env).map(([_k, _v]) => `${_k}=${_v}`).join("\n");
+    fields["keepAlive"].checked = _service.keepAlive;
+    fields["autostart"].checked = _service.autostart;
+  }
+  $("#service-title").textContent = _service ? `Edit ${_service.name}` : "Add service";
+  $("#service-submit").textContent = _service ? "Save service" : "Add service";
+  serviceDialog.showModal();
+  fields[_service ? "command" : "name"].focus();
+}
+
+serviceForm.addEventListener("submit", async (_e) => {
+  _e.preventDefault();
+  const data = new FormData(serviceForm);
+  let body;
+  try {
+    body = {
+      name: svc.editing ?? data.get("name"),
+      command: data.get("command"),
+      cwd: data.get("cwd"),
+      env: parseEnv(data.get("env")),
+      keepAlive: data.get("keepAlive") === "on",
+      autostart: data.get("autostart") === "on",
+    };
+  } catch (e) {
+    showError(e.message);
+    return;
+  }
+  const ok = await runService(() =>
+    svc.editing ? api("PUT", svcPath(svc.editing), body) : api("POST", "services", body),
+  );
+  if (ok) serviceDialog.close();
+});
+
+$("#add-service").addEventListener("click", () => openServiceDialog());
+
+async function pollLog() {
+  const { name, offset } = svc.log;
+  if (!name) return;
+  const pre = $("#log");
+  try {
+    const query = offset === null ? "" : `?offset=${offset}`;
+    const chunk = await api("GET", svcPath(name, `/logs${query}`));
+    if (svc.log.name !== name) return;
+    const text = (chunk.reset ? "" : pre.textContent) + chunk.text;
+    pre.textContent = text.length > LOG_MAX_CHARS ? text.slice(-LOG_MAX_CHARS) : text;
+    svc.log.offset = chunk.offset;
+    if ($("#log-follow").checked) pre.scrollTop = pre.scrollHeight;
+  } catch (e) {
+    pre.textContent = e.message;
+  }
+}
+
+function openLog(_name) {
+  if (svc.log.name !== _name) {
+    svc.log = { ...svc.log, name: _name, offset: null };
+    $("#log").textContent = "";
+  }
+  $("#log-title").textContent = `${_name} log`;
+  if (!logDialog.open) logDialog.showModal();
+  clearInterval(svc.log.timer);
+  svc.log.timer = setInterval(pollLog, 2000);
+  pollLog();
+}
+
+logDialog.addEventListener("close", () => {
+  clearInterval(svc.log.timer);
+  svc.log = { name: null, offset: null, timer: null };
+});
+
+$("#log-clear").addEventListener("click", async () => {
+  if (!svc.log.name) return;
+  try {
+    await api("POST", svcPath(svc.log.name, "/logs/clear"));
+    svc.log.offset = null;
+    $("#log").textContent = "";
+  } catch (e) {
+    $("#log").textContent = e.message;
+  }
+});
+
+async function init() {
+  try {
+    const data = await api("GET", "routes");
+    app.zone = data.zone;
+    app.hostIp = data.hostIp;
+    routes.list = data.routes;
+    renderPlate();
+    renderRoutes();
+    refreshRouteStatus();
+  } catch (e) {
+    showError(e.message);
+  }
+  refreshServices();
+  setInterval(refreshServices, 5000);
+  setInterval(refreshRouteStatus, 10000);
+}
+
+init();

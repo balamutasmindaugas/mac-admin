@@ -1,0 +1,50 @@
+name: mac-admin
+
+services:
+  panel:
+    build: ./panel
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      CADDY_ADMIN: http://caddy:2019
+    volumes:
+      - state:/state
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+  caddy:
+    image: caddy:2.10.2-alpine
+    restart: unless-stopped
+    command: ["caddy", "run", "--config", "/state/Caddyfile", "--adapter", "caddyfile"]
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - state:/state:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      panel:
+        condition: service_healthy
+
+  dns:
+    build: ./dnsmasq
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "5300:53/udp"
+      - "5300:53/tcp"
+
+volumes:
+  state:
+  caddy-data:
+  caddy-config:
+
+networks:
+  default:
+    # Fixed name so other compose projects can join it and be routed as `container:port`.
+    name: mac-admin

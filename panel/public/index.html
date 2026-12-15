@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>mac-admin</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header class="plate">
+    <div class="plate-id">
+      <h1 id="zone">mac-admin</h1>
+      <p class="plate-ip mono" id="host-ip"></p>
+    </div>
+    <dl class="plate-leds">
+      <div><dt><span class="led up"></span>Running</dt><dd id="count-running">–</dd></div>
+      <div><dt><span class="led down"></span>Failing</dt><dd id="count-failing">–</dd></div>
+      <div><dt><span class="led idle"></span>Routes</dt><dd id="count-routes">–</dd></div>
+    </dl>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-tab="services" aria-selected="true">Services <span class="tab-count" id="tab-count-services"></span></button>
+    <button role="tab" data-tab="routes" aria-selected="false">Routes <span class="tab-count" id="tab-count-routes"></span></button>
+    <button role="tab" data-tab="connect" aria-selected="false">Connect</button>
+  </nav>
+
+  <div id="error" class="banner" hidden></div>
+
+  <section class="panel" id="tab-services" role="tabpanel">
+    <div class="toolbar">
+      <p class="muted">Scripts and servers running on this Mac through launchd.</p>
+      <button class="primary" id="add-service">Add service</button>
+    </div>
+    <table>
+      <thead><tr><th class="col-led"></th><th>Name</th><th>State</th><th class="hide-sm">Command</th><th></th></tr></thead>
+      <tbody id="services"></tbody>
+    </table>
+  </section>
+
+  <section class="panel" id="tab-routes" role="tabpanel" hidden>
+    <div class="toolbar">
+      <p class="muted">Subdomains served by Caddy with HTTPS.</p>
+      <button class="primary" id="add-route">Add route</button>
+    </div>
+    <table>
+      <thead><tr><th class="col-led"></th><th>Address</th><th>Upstream</th><th class="hide-sm">Options</th><th></th></tr></thead>
+      <tbody id="routes"></tbody>
+    </table>
+  </section>
+
+  <section class="panel prose" id="tab-connect" role="tabpanel" hidden>
+    <h2>Use these addresses from another Mac</h2>
+    <p class="muted">Run once on the other Mac. Only <span class="mono zone-wildcard"></span> lookups are sent here; the rest of its DNS stays untouched.</p>
+    <ol class="steps">
+      <li>
+        <p>Send <span class="mono zone-wildcard"></span> lookups to this Mac:</p>
+        <pre id="connect-resolver"></pre>
+      </li>
+      <li>
+        <p>Trust this Mac's certificate authority, then restart the browser:</p>
+        <pre id="connect-ca"></pre>
+      </li>
+    </ol>
+    <p class="muted">Or download <a href="/ca.crt">the certificate</a> and open it in Keychain Access.</p>
+  </section>
+</main>
+
+<dialog id="service-dialog">
+  <form id="service-form" class="dialog-body">
+    <h2 id="service-title">Add service</h2>
+    <div class="form-error" hidden></div>
+    <div class="grid">
+      <label>Name
+        <input type="text" name="name" required placeholder="my-script" autocomplete="off" spellcheck="false">
+      </label>
+      <label>Working directory
+        <input type="text" name="cwd" required placeholder="~/Documents/git/project" autocomplete="off" spellcheck="false">
+      </label>
+      <label class="wide">Command
+        <input type="text" name="command" required placeholder="python3 server.py --port 3000" autocomplete="off" spellcheck="false" class="mono">
+      </label>
+      <label class="wide">Environment variables, one KEY=VALUE per line
+        <textarea name="env" rows="3" class="mono" placeholder="PORT=3000" spellcheck="false"></textarea>
+      </label>
+    </div>
+    <fieldset class="switches">
+      <label class="check"><input type="checkbox" name="keepAlive" checked>
+        <span><strong>Keep alive</strong><small>Restart when it exits. Turn off for one-shot scripts.</small></span>
+      </label>
+      <label class="check"><input type="checkbox" name="autostart" checked>
+        <span><strong>Start at login</strong><small>Runs when this Mac starts.</small></span>
+      </label>
+    </fieldset>
+    <div class="dialog-actions">
+      <button type="button" data-close>Cancel</button>
+      <button class="primary" type="submit" id="service-submit">Add service</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="route-dialog">
+  <form id="route-form" class="dialog-body">
+    <h2 id="route-title">Add route</h2>
+    <div class="form-error" hidden></div>
+    <div class="grid">
+      <label>Subdomain
+        <span class="suffix"><input type="text" name="name" required placeholder="tool" autocomplete="off" spellcheck="false"><span class="mono muted zone-suffix"></span></span>
+      </label>
+      <label class="combo">Upstream
+        <input type="text" name="upstream" required placeholder="host.docker.internal:3000" autocomplete="off" spellcheck="false" class="mono"
+               role="combobox" aria-expanded="false" aria-controls="suggestions" aria-autocomplete="list">
+        <ul id="suggestions" class="suggestions" role="listbox" hidden></ul>
+      </label>
+      <label class="wide"><span>Host header <small>(optional, for apps that only accept localhost)</small></span>
+        <input type="text" name="hostHeader" placeholder="localhost:3000" autocomplete="off" spellcheck="false" class="mono">
+      </label>
+    </div>
+    <fieldset class="switches">
+      <label class="check"><input type="checkbox" name="auth" checked>
+        <span><strong>Require login</strong><small>Ask for the admin password before proxying.</small></span>
+      </label>
+      <label class="check"><input type="checkbox" name="enabled" checked>
+        <span><strong>Enabled</strong><small>Turned off routes answer with 404.</small></span>
+      </label>
+    </fieldset>
+    <div class="dialog-actions">
+      <button type="button" data-close>Cancel</button>
+      <button class="primary" type="submit" id="route-submit">Add route</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="log-dialog" class="log-dialog">
+  <div class="log-head">
+    <h2 id="log-title">Logs</h2>
+    <label class="check inline"><input type="checkbox" id="log-follow" checked> Follow</label>
+    <button type="button" id="log-clear">Clear log</button>
+    <button type="button" data-close>Close</button>
+  </div>
+  <pre id="log" class="log" tabindex="0"></pre>
+</dialog>
+
+<script src="app.js"></script>
+<script src="routes.js"></script>
+<script src="services.js"></script>
+</body>
+</html>
