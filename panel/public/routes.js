@@ -106,9 +106,11 @@ routeForm.addEventListener("submit", async (_e) => {
 $("#add-route").addEventListener("click", () => openRouteDialog());
 
 const GROUPS = [
+  ["typed", "Port on this Mac"],
   ["network", "Containers on the mac-admin network"],
   ["published", "Containers with published ports"],
   ["service", "Services on this Mac"],
+  ["host", "Other ports listening on this Mac"],
 ];
 
 async function loadSuggestions() {
@@ -126,7 +128,10 @@ function routeUsing(_upstream) {
 
 function visibleSuggestions() {
   const query = upstreamInput.value.trim().toLowerCase();
-  return routes.suggestions.filter((_s) => !query || `${_s.upstream} ${_s.source} ${_s.detail}`.toLowerCase().includes(query));
+  const matches = routes.suggestions.filter((_s) => !query || `${_s.upstream} ${_s.source} ${_s.detail}`.toLowerCase().includes(query));
+  const typed = `host.docker.internal:${query}`;
+  if (!/^\d{1,5}$/.test(query) || matches.some((_s) => _s.upstream === typed)) return matches;
+  return [{ upstream: typed, source: "", detail: "Anything listening on this port, even if not running yet", kind: "typed" }, ...matches];
 }
 
 function renderSuggestions() {
@@ -179,7 +184,7 @@ function slug(_name) {
 function pickSuggestion(_suggestion) {
   upstreamInput.value = _suggestion.upstream;
   const nameField = routeForm.elements["name"];
-  if (!nameField.value) nameField.value = slug(_suggestion.source);
+  if (!nameField.value && _suggestion.source) nameField.value = slug(_suggestion.source);
   closeSuggestions();
 }
 

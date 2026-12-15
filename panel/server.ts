@@ -81,7 +81,8 @@ function mutate(_change: (_current: Route[]) => Route[]): Promise<Route[]> {
 function validate(_input: unknown): Route {
   const body = (_input ?? {}) as Record<string, unknown>;
   const name = String(body.name ?? "").trim().toLowerCase();
-  const upstream = String(body.upstream ?? "").trim();
+  const rawUpstream = String(body.upstream ?? "").trim();
+  const upstream = /^\d{1,5}$/.test(rawUpstream) ? `host.docker.internal:${rawUpstream}` : rawUpstream;
   const hostHeader = String(body.hostHeader ?? "").trim();
 
   if (!NAME_RE.test(name)) throw new HttpError(400, "Name must be a DNS label: a-z, 0-9, '-'");

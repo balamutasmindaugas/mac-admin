@@ -108,8 +108,12 @@ interface Suggestion {
   upstream: string;
   source: string;
   detail: string;
-  kind: "network" | "published" | "service";
+  kind: "network" | "published" | "service" | "host";
 }
+
+// Colima forwards (already listed as containers), AirPlay/Continuity, this agent and the dynamic range are noise.
+const HOST_PORT_SKIP_COMMANDS = new Set(["limactl", "ssh", "ControlCenter", "rapportd"]);
+const DYNAMIC_PORT_START = 49152;
 
 async function run(_cmd: string[]): Promise<string> {
   const proc = Bun.spawn(_cmd, { stdout: "pipe", stderr: "ignore" });
@@ -157,6 +161,27 @@ async function serviceSuggestions(): Promise<Suggestion[]> {
   return result;
 }
 
+async function hostSuggestions(_known: Set<string>): Promise<Suggestion[]> {
+  const out = await run(["lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fcn"]);
+  const byPort = new Map<number, string>();
+  let command = "";
+
+  for (const line of out.split("\n")) {
+    if (line.startsWith("c")) command = line.slice(1).replace(/\\x20/g, " ");
+    if (!line.startsWith("n")) continue;
+    const match = line.match(/^n(.*):(\d+)$/);
+    if (!match || match[1] === "[::1]") continue;
+    const port = Number(match[2]);
+    if (port >= DYNAMIC_PORT_START || port === PORT || HOST_PORT_SKIP_COMMANDS.has(command)) continue;
+    byPort.set(port, command);
+  }
+
+  return [...byPort]
+    .sort(([_a], [_b]) => _a - _b)
+    .map(([_port, _command]) => ({ upstream: `host.docker.internal:${_port}`, source: _command, detail: `port ${_port}`, kind: "host" as const }))
+    .filter((_s) => !_known.has(_s.upstream));
+}
+
 function json(_data: unknown, _status = 200): Response {
   return Response.json(_data, { status: _status });
 }
@@ -175,7 +200,8 @@ async function handle(_req: Request): Promise<Response> {
 
   if (parts[0] === "suggestions" && method === "GET") {
     const [containers, mac] = await Promise.all([containerSuggestions(), serviceSuggestions()]);
-    return json([...containers, ...mac]);
+    const known = new Set([...containers, ...mac].map((_s) => _s.upstream));
+    return json([...containers, ...mac, ...(await hostSuggestions(known))]);
   }
 
   if (parts[0] !== "services") throw new HttpError(404, "Not found");
