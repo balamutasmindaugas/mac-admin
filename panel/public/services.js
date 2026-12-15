@@ -37,6 +37,7 @@ function renderServices() {
         running ? actionButton("Restart", () => serviceAction(service, "restart")) : actionButton(service.keepAlive ? "Start" : "Run", () => serviceAction(service, "start")),
         service.status.loaded ? actionButton("Stop", () => serviceAction(service, "stop")) : null,
         actionButton("Logs", () => openLog(service.name)),
+        routeFor(service) ? actionButton("Edit route", () => openRouteDialog(routeFor(service))) : actionButton("Add route", () => addRouteForService(service)),
         actionButton("Edit", () => openServiceDialog(service)),
         actionButton("Delete", () => deleteService(service), true),
       ),
@@ -73,6 +74,19 @@ async function runService(_task) {
 function serviceAction(_service, _verb) {
   runService(() => api("POST", svcPath(_service.name, `/${_verb}`)));
   if (_verb !== "stop") openLog(_service.name);
+}
+
+function routeFor(_service) {
+  return routes.list.find((_r) => _r.name === _service.name);
+}
+
+// Prefills the service's name and, when it is listening, its first port; otherwise the upstream field opens the suggestions.
+async function addRouteForService(_service) {
+  await openRouteDialog(null, _service.name);
+  const upstream = routeForm.elements["upstream"];
+  const port = routes.suggestions.find((_s) => _s.kind === "service" && _s.source === _service.name);
+  if (port && !upstream.value) upstream.value = port.upstream;
+  else if (!upstream.value) upstream.focus();
 }
 
 function deleteService(_service) {

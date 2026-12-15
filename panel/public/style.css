@@ -142,7 +142,7 @@ tbody tr + tr td { border-top: 1px solid var(--rule); }
 td.name strong { font-weight: 600; }
 td.state { white-space: nowrap; }
 td.name small, td.state small { display: block; color: var(--slate); font-family: var(--mono); font-size: 12px; margin-top: 1px; }
-td.cmd { max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--slate); }
+td.cmd { max-width: 0; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--slate); }
 td.actions { text-align: right; white-space: nowrap; }
 tr.off td:not(.actions) { opacity: 0.45; }
 

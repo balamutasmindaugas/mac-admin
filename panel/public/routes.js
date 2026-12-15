@@ -52,6 +52,7 @@ async function saveRoutes(_task) {
   try {
     routes.list = await _task();
     renderRoutes();
+    renderServices();
     refreshRouteStatus();
     return true;
   } catch (e) {
@@ -69,10 +70,11 @@ function deleteRoute(_route) {
   saveRoutes(() => api("DELETE", routePath(_route.name)));
 }
 
-function openRouteDialog(_route) {
+function openRouteDialog(_route, _prefillName) {
   const fields = routeForm.elements;
   routeForm.reset();
   routes.editing = _route?.name ?? null;
+  if (_prefillName) fields["name"].value = _prefillName;
   if (_route) {
     fields["name"].value = _route.name;
     fields["upstream"].value = _route.upstream;
@@ -84,7 +86,7 @@ function openRouteDialog(_route) {
   $("#route-submit").textContent = _route ? "Save route" : "Add route";
   routeDialog.showModal();
   fields["name"].focus();
-  loadSuggestions();
+  return loadSuggestions();
 }
 
 routeForm.addEventListener("submit", async (_e) => {
