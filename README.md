@@ -48,6 +48,18 @@ Each Mac runs its own stack and zone, and points the other zone at the other Mac
 
 Names only resolve on the LAN while both Macs are awake. The resolver files keep these names local to the two Macs, overriding public DNS (`macmini.dev` is registered by someone else). `.dev` is HSTS-preloaded: browsers require HTTPS and offer no click-through on certificate errors, so run `trust.sh`/`connect.sh` before opening the names. If the Air's IP changes, re-run `./setup.sh` on the Air and `./connect.sh macair.dev <new-ip>` on the mini (reserve the IP in the router to avoid this).
 
+## Restarting and applying changes
+
+| Change | Command |
+|---|---|
+| Edited `.env` (password, zone, IP) | `docker compose up -d` (or `./setup.sh`) |
+| Restart Colima | `brew services stop colima && colima stop && brew services start colima` |
+| Restart only the stack | `docker compose restart` (keeps the old `.env`) |
+
+- Containers read `.env` only when created. `docker compose restart` or a Colima restart reuses them with the old values (e.g. the old admin password keeps working, the new one gets 401).
+- `brew services restart colima` kills the service but leaves the VM running; the service then loops on "already running, ignoring" and shows as stopped. Use the restart command above.
+- While Colima is down, DNS is down too, and macOS/Firefox cache the failed lookups. If names still don't resolve after it's back: `sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder`, then restart the browser.
+
 ## Gotchas
 
 - Colima must use `portForwarder: grpc`; the default ssh forwarder is TCP-only and DNS needs UDP.
