@@ -82,13 +82,14 @@ function routeFor(_service) {
   return routes.list.find((_r) => _r.name === _service.name);
 }
 
-// Prefills the service's name and, when it is listening, its first port; otherwise the upstream field opens the suggestions.
+// A set PORT also fills the Host header: apps bound to localhost often reject other Host values (Deployer 403s).
 async function addRouteForService(_service) {
   await openRouteDialog(null, _service.name);
-  const upstream = routeForm.elements["upstream"];
+  const { upstream, hostHeader } = routeForm.elements;
   const listening = routes.suggestions.find((_s) => _s.kind === "service" && _s.source === _service.name)?.upstream;
-  const port = listening ?? (_service.port ? `host.docker.internal:${_service.port}` : null);
-  if (port && !upstream.value) upstream.value = port;
+  const target = _service.port ? `host.docker.internal:${_service.port}` : listening;
+  if (_service.port && !hostHeader.value) hostHeader.value = `localhost:${_service.port}`;
+  if (target && !upstream.value) upstream.value = target;
   else if (!upstream.value) upstream.focus();
 }
 
