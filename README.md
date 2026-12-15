@@ -1,6 +1,6 @@
 # mac-admin
 
-Local services on `*.<ZONE>` (this setup: `mac.mini` on the Mac mini, `mac.air` on the MacBook Air) with HTTPS, routed by Caddy and managed from a web panel.
+Local services on `*.<ZONE>` (this setup: `macmini.dev` on the Mac mini, `macair.dev` on the MacBook Air) with HTTPS, routed by Caddy and managed from a web panel.
 
 ```
 browser ─ DNS *.ZONE ───────► dnsmasq :5300 ─► HOST_IP
@@ -30,7 +30,7 @@ Services are commands run on the Mac by launchd (`bash -c "<command>"`, your she
 brew install colima oven-sh/bun/bun
 colima start --vm-type vz --vz-rosetta --port-forwarder grpc   # first run writes ~/.colima/default/colima.yaml
 colima stop && brew services start colima                     # auto-start at login
-./setup.sh mac.air    # zone arg sets/changes ZONE; HOST_IP is re-detected every run
+./setup.sh macair.dev    # zone arg sets/changes ZONE; HOST_IP is re-detected every run
 ./trust.sh            # run in a real terminal, asks for sudo password
 ```
 
@@ -42,11 +42,11 @@ Each Mac runs its own stack and zone, and points the other zone at the other Mac
 
 ```bash
 # on the Mac mini                      # on the MacBook Air
-./setup.sh mac.mini && ./trust.sh      ./setup.sh mac.air && ./trust.sh
-./connect.sh mac.air <air-ip>          ./connect.sh mac.mini 192.168.1.92
+./setup.sh macmini.dev && ./trust.sh      ./setup.sh macair.dev && ./trust.sh
+./connect.sh macair.dev <air-ip>          ./connect.sh macmini.dev 192.168.1.92
 ```
 
-Names only resolve on the LAN while both Macs are awake. `.mini` is a real TLD; the resolver files keep `mac.mini` local to these Macs. If the Air's IP changes, re-run `./setup.sh` on the Air and `./connect.sh mac.air <new-ip>` on the mini (reserve the IP in the router to avoid this).
+Names only resolve on the LAN while both Macs are awake. The resolver files keep these names local to the two Macs, overriding public DNS (`macmini.dev` is registered by someone else). `.dev` is HSTS-preloaded: browsers require HTTPS and offer no click-through on certificate errors, so run `trust.sh`/`connect.sh` before opening the names. If the Air's IP changes, re-run `./setup.sh` on the Air and `./connect.sh macair.dev <new-ip>` on the mini (reserve the IP in the router to avoid this).
 
 ## Gotchas
 
