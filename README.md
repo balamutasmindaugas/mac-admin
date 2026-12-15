@@ -3,10 +3,10 @@
 Local services on `*.<ZONE>` (this setup: `mac.mini` on the Mac mini, `mac.air` on the MacBook Air) with HTTPS, routed by Caddy and managed from a web panel.
 
 ```
-browser ─ DNS *.mini.test ─► dnsmasq :5300 ─► HOST_IP
+browser ─ DNS *.ZONE ───────► dnsmasq :5300 ─► HOST_IP
         ─ HTTPS :443 ──────► Caddy ─┬─► host.docker.internal:PORT   (Mac services, e.g. Deployer)
                                     └─► container:PORT             (containers on the mac-admin network)
-panel (admin.mini.test) ── writes Caddyfile + POST caddy:2019/load
+panel (admin.ZONE) ────── writes Caddyfile + POST caddy:2019/load
                         └─ /api/services/* ─► host agent (Mac, 127.0.0.1:9100, bearer token) ─► launchctl
 ```
 
